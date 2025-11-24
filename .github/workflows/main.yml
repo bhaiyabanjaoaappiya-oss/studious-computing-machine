@@ -1,0 +1,88 @@
+name: Kali 2025.3 + Chrome Remote Desktop Only
+
+on:
+  workflow_dispatch:
+    inputs:
+      HEADLESS_TOKEN:
+        description: "Only the 4/... token from https://remotedesktop.google.com/headless"
+        required: true
+      PIN:
+        description: "6+ digit PIN (default 123456)"
+        required: false
+        default: "123456"
+      runtime:
+        description: "Runtime in minutes (default 350)"
+        required: false
+        default: "350"
+
+jobs:
+  kali-crd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 400
+
+    steps:
+      - name: Install QEMU + Tools
+        run: |
+          sudo apt update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt install -yqq qemu-system-x86 qemu-utils wget ssh
+
+      - name: Download Kali Linux 2025.3 Live ISO
+        run: |
+          wget -q --show-progress \
+            https://cdimage.kali.org/kali-2025.3/kali-linux-2025.3-live-amd64.iso \
+            -O ~/kali.iso
+
+      - name: Create 60GB Disk
+        run: |
+          qemu-img create -f qcow2 ~/kali.qcow2 60G
+
+      - name: Start Kali VM (8GB RAM + 4 CPU + SSH forward)
+        run: |
+          sudo qemu-system-x86_64 -enable-kvm \
+            -m 8G -smp 4 \
+            -boot d -cdrom ~/kali.iso \
+            -drive file=~/kali.qcow2,format=qcow2 \
+            -netdev user,id=net0,hostfwd=tcp::2222-:22 \
+            -device virtio-net,netdev=net0 \
+            -nographic -cpu host -daemonize
+
+      - name: Wait & Auto-Setup Kali + Chrome Remote Desktop
+        run: |
+          echo "Waiting 60 sec for Kali live boot..."
+          sleep 60
+
+          # Extract token if full command pasted
+          TOKEN="${{ github.event.inputs.HEADLESS_TOKEN }}"
+          TOKEN=$(echo "$TOKEN" | grep -o '4/[^[:space:]"]*' || echo "$TOKEN")
+
+          ssh -o StrictHostKeyChecking=no -p 2222 kali@localhost << EOF
+          echo "kali" | sudo -S apt update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt install -yqq xfce4 xfce4-goodies wget gnupg2
+
+          # Install Chrome Remote Desktop
+          wget -q https://dl.google.com/linux/direct/chrome-remote-desktop_current_amd64.deb
+          echo "kali" | sudo -S dpkg -i chrome-remote-desktop_current_amd64.deb || sudo apt-get -f install -y
+          rm chrome-remote-desktop_current_amd64.deb
+
+          # Start headless host with your token + PIN
+          sudo -u nobody /opt/google/chrome-remote-desktop/chrome-remote-desktop \
+            --start-headless="$TOKEN" --pin="${{ github.event.inputs.PIN }}"
+
+          echo "KALI + CRD STARTED SUCCESSFULLY!"
+          EOF
+
+      - name: Connection Info
+        run: |
+          echo "=================================================="
+          echo "KALI LINUX 2025.3 + CHROME REMOTE DESKTOP READY!"
+          echo "Live user: kali | Password: kali"
+          echo "PIN: ${{ github.event.inputs.PIN }}"
+          echo ""
+          echo "Open → https://remotedesktop.google.com"
+          echo "Machine will appear in 10–30 seconds"
+          echo "Connect with PIN → ${{ github.event.inputs.PIN }}"
+          echo "Full XFCE desktop + all Kali tools ready"
+          echo "=================================================="
+
+      - name: Keep Alive
+        run: sleep ${{ github.event.inputs.runtime }}m
